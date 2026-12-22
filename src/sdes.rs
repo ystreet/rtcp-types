@@ -102,7 +102,7 @@ impl<'a> SdesChunk<'a> {
                 ret.items.push(item);
             }
 
-            while offset < data.len() && data[offset] == 0 {
+            while offset < data.len() && offset % 4 != 0 && data[offset] == 0 {
                 offset += 1;
             }
         }
@@ -932,5 +932,34 @@ mod tests {
         let b = Sdes::builder().padding(5);
         let err = b.calculate_size().unwrap_err();
         assert_eq!(err, RtcpWriteError::InvalidPadding { padding: 5 });
+    }
+
+    #[test]
+    fn parse_multiple_sdes_chunks_leading_zero_ssrc() {
+        let sdes = Sdes::builder()
+            .add_chunk(
+                SdesChunk::builder(0x12345678).add_item(SdesItem::builder(SdesItem::CNAME, "a")),
+            )
+            .add_chunk(
+                SdesChunk::builder(0x00123456).add_item(SdesItem::builder(SdesItem::CNAME, "ab")),
+            )
+            .add_chunk(SdesChunk::builder(0x00000000));
+
+        let mut data = [0; 64];
+        let len = sdes.write_into(&mut data).unwrap();
+        let parsed = Sdes::parse(&data[..len]).unwrap();
+
+        let chunks: Vec<_> = parsed
+            .chunks()
+            .map(|c| (c.ssrc(), c.items().map(|i| i.value()).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(
+            chunks,
+            vec![
+                (0x12345678, vec![b"a".as_slice()]),
+                (0x00123456, vec![b"ab".as_slice()]),
+                (0x00000000, vec![]),
+            ]
+        );
     }
 }
